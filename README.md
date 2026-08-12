@@ -71,8 +71,9 @@ npm run dev
 5. 首次部署后在本地执行一次 `DATABASE_URL=<生产连接串> npm run db:push` 建表。
 
 > **关于超时**：生成一篇文章要抓资料 + 调模型，通常 1-3 分钟。`/api/generations/[id]/run`
-> 声明了 `maxDuration = 300`，但 Vercel Hobby 计划的上限是 60 秒，长文很可能被切断。
-> 要么升级到 Pro，要么把 `GEMINI_MODEL` 换成更快的 flash 系列并调低目标字数。
+> 声明了 `maxDuration = 300`，**Pro 计划下这个值有效**，够用。
+> 如果部署在 Hobby 计划上，函数上限是 60 秒，长文会被切断——那种情况下需要把
+> `GEMINI_MODEL` 保持在 flash 系列并调低目标字数。
 
 ## 联网检索怎么接
 
