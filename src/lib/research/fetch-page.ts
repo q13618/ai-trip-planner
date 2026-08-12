@@ -1,3 +1,4 @@
+import { siteUrl } from '../env';
 import type { SourceDocument } from './types';
 
 const MAX_TEXT_CHARS = 12000;
@@ -127,8 +128,9 @@ export async function fetchPage(
       redirect: 'follow',
       signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
       headers: {
-        'user-agent':
-          'Mozilla/5.0 (compatible; MuseBlogBot/1.0; +https://github.com/q13618/ai-trip-planner)',
+        // 指向部署地址而不是代码仓库：被抓的站长要找的是这个抓取行为的责任方，
+        // 而且这样不会因为仓库改名而失效
+        'user-agent': `Mozilla/5.0 (compatible; MuseBlogBot/1.0; +${siteUrl()})`,
         accept: 'text/html,application/xhtml+xml',
       },
     });
