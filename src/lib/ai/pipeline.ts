@@ -6,8 +6,9 @@ import type { Generation, GenerationInput, GenerationTrace } from '@/db/schema';
 import { gatherResearch } from '../research';
 import type { ResearchBundle } from '../research/types';
 import { slugify, uniqueSlug } from '../slug';
-import { geminiModel } from '../env';
+import { geminiModel, geminiResearchModel, researchMode } from '../env';
 import { generateContent, parseJsonResponse } from './gemini';
+import { runGroundedResearch } from './research-pass';
 import { assembleMarkdown, buildMediaCatalog, DRAFT_RESPONSE_SCHEMA, type BlogDraft } from './draft';
 import { buildDraftPrompt, SYSTEM_PROMPT } from './prompt';
 
@@ -87,6 +88,34 @@ export async function runGeneration(generationId: string): Promise<Generation> {
       `${research.documents.length} 篇文章 / ${research.videos.length} 个视频`,
     );
 
+    const [tenant] = await db.select().from(tenants).where(eq(tenants.id, record.tenantId)).limit(1);
+    const apiKey = tenant?.geminiApiKey || undefined;
+
+    // 联网检索单独一趟：google_search 工具不能和 responseSchema 共存
+    if (researchMode() === 'gemini') {
+      steps = await trace(record.id, steps, '联网检索资料', geminiResearchModel());
+      try {
+        research.grounded = await runGroundedResearch({
+          input,
+          documents: research.documents,
+          apiKey,
+        });
+        steps = await trace(
+          record.id,
+          steps,
+          '检索完成',
+          research.grounded.queries.length > 0
+            ? `搜索词：${research.grounded.queries.slice(0, 5).join(' / ')}`
+            : `${research.grounded.sources.length} 个来源`,
+        );
+      } catch (err) {
+        // 检索失败不该让整篇文章写不出来，降级成「只用已有资料」
+        const message = (err as Error).message;
+        research.notes.push(`联网检索失败，改为只使用已有资料：${message}`);
+        steps = await trace(record.id, steps, '联网检索失败，已降级', message);
+      }
+    }
+
     const userMedia =
       input.mediaIds?.length > 0
         ? await db.select().from(mediaAssets).where(inArray(mediaAssets.id, input.mediaIds))
@@ -97,7 +126,6 @@ export async function runGeneration(generationId: string): Promise<Generation> {
       research.videos,
     );
 
-    const [tenant] = await db.select().from(tenants).where(eq(tenants.id, record.tenantId)).limit(1);
     const inlineParts = await inlineUserImages(
       userMedia.filter((m) => m.kind === 'image').map((m) => m.url),
     );
@@ -113,7 +141,7 @@ export async function runGeneration(generationId: string): Promise<Generation> {
       prompt: buildDraftPrompt({ input, research, catalog }),
       inlineParts,
       responseSchema: DRAFT_RESPONSE_SCHEMA,
-      apiKey: tenant?.geminiApiKey || undefined,
+      apiKey,
       temperature: 0.8,
     });
 

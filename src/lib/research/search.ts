@@ -1,3 +1,4 @@
+import { researchMode } from '../env';
 import type { ResearchProvider, SearchResult } from './types';
 
 /** 默认 provider：不做全网检索，只使用用户给的链接。 */
@@ -58,13 +59,17 @@ export class TavilySearchProvider implements ResearchProvider {
   }
 }
 
+/**
+ * 关键词搜索 provider。RESEARCH_PROVIDER=gemini 时这里返回 Noop——
+ * 检索由 Gemini 自带的 Google Search grounding 单独一趟完成，见 src/lib/ai/research-pass.ts。
+ */
 export function getSearchProvider(): ResearchProvider {
-  const provider = (process.env.RESEARCH_PROVIDER || 'none').toLowerCase();
-  if (provider === 'brave' && process.env.BRAVE_API_KEY) {
-    return new BraveSearchProvider(process.env.BRAVE_API_KEY);
+  switch (researchMode()) {
+    case 'brave':
+      return new BraveSearchProvider(process.env.BRAVE_API_KEY!);
+    case 'tavily':
+      return new TavilySearchProvider(process.env.TAVILY_API_KEY!);
+    default:
+      return new NoopSearchProvider();
   }
-  if (provider === 'tavily' && process.env.TAVILY_API_KEY) {
-    return new TavilySearchProvider(process.env.TAVILY_API_KEY);
-  }
-  return new NoopSearchProvider();
 }

@@ -19,6 +19,22 @@ export const rootDomain = () => process.env.NEXT_PUBLIC_ROOT_DOMAIN || '';
 
 export const geminiModel = () => process.env.GEMINI_MODEL || 'gemini-2.5-flash';
 
+/** 资料收集那一趟用的模型，默认与写作同一个 */
+export const geminiResearchModel = () => process.env.GEMINI_RESEARCH_MODEL || geminiModel();
+
+/**
+ * 联网检索方式。默认走 Gemini 自带的 Google Search grounding ——
+ * 不需要额外的搜索 API Key，用的是同一个 GEMINI_API_KEY。
+ * 想彻底关掉检索（只用用户给的资料）就设成 none。
+ */
+export function researchMode(): 'gemini' | 'brave' | 'tavily' | 'none' {
+  const raw = (process.env.RESEARCH_PROVIDER || 'gemini').toLowerCase();
+  if (raw === 'brave' && process.env.BRAVE_API_KEY) return 'brave';
+  if (raw === 'tavily' && process.env.TAVILY_API_KEY) return 'tavily';
+  if (raw === 'none') return 'none';
+  return 'gemini';
+}
+
 export const superAdmins = () =>
   (process.env.SUPER_ADMINS || '')
     .split(',')

@@ -1,3 +1,4 @@
+import { researchMode } from '../env';
 import { fetchPage } from './fetch-page';
 import { getSearchProvider } from './search';
 import { fetchYouTubeMeta, getVideoProvider, parseYouTubeId } from './youtube';
@@ -80,9 +81,10 @@ export async function gatherResearch(options: GatherOptions): Promise<ResearchBu
     } catch (err) {
       notes.push(`全网检索失败，仅使用已有资料：${(err as Error).message}`);
     }
-  } else {
-    notes.push('未配置检索 provider（RESEARCH_PROVIDER），本次只使用你提供的链接与素材。');
+  } else if (researchMode() === 'none') {
+    notes.push('检索已关闭（RESEARCH_PROVIDER=none），本次只使用你提供的链接与素材。');
   }
+  // researchMode() === 'gemini' 时不在这里检索，由 runGroundedResearch 单独一趟完成
 
   // 3) 相关视频
   const videoProvider = getVideoProvider();

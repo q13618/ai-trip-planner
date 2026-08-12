@@ -57,7 +57,8 @@ npm run dev
 | `GEMINI_MODEL` | `gemini-2.5-flash` | 想要更好的长文质量可换 `gemini-2.5-pro` |
 | `GEMINI_BASE_URL` | 官方端点 | 指向自建网关或本地 mock |
 | `STORAGE_DRIVER` | 自动判断 | `vercel-blob` 或 `local` |
-| `RESEARCH_PROVIDER` | `none` | `brave` / `tavily`，配了才会做全网检索 |
+| `RESEARCH_PROVIDER` | `gemini` | `gemini`（自带搜索，无需新 Key）/ `brave` / `tavily` / `none` |
+| `GEMINI_RESEARCH_MODEL` | 同 `GEMINI_MODEL` | 资料收集那一趟单独用的模型 |
 | `VIDEO_PROVIDER` | `none` | `youtube`，配了才会检索相关视频 |
 | `NEXT_PUBLIC_ROOT_DOMAIN` | 空 | 填了才启用子域名多租户 |
 | `DB_DRIVER` | 自动判断 | `neon`（HTTP）或 `pg`（TCP） |
@@ -75,16 +76,45 @@ npm run dev
 > 如果部署在 Hobby 计划上，函数上限是 60 秒，长文会被切断——那种情况下需要把
 > `GEMINI_MODEL` 保持在 flash 系列并调低目标字数。
 
-## 联网检索怎么接
+## 联网检索
 
-默认不做全网检索，只抓你给的链接——这样零配置就能跑，也不会产生额外费用。
-要打开全网检索：
+**默认走 Gemini 自带的 Google Search grounding**，不需要额外的搜索 API Key，
+用的是同一个 `GEMINI_API_KEY`。
+
+这里是两趟模型调用，因为 Gemini 不允许 `google_search` 工具和 `responseSchema`
+结构化输出同时启用：
+
+| | 第一趟：资料收集 | 第二趟：写作 |
+| --- | --- | --- |
+| 工具 | `google_search` | 无 |
+| 输出 | 纯文本简报 | `responseSchema` 结构化 JSON |
+| 温度 | 0.25（查事实要稳） | 0.8（表达要有发挥） |
+| 图片 | 不带 | 带上你上传的图片 |
+
+拆开之后反而更好：第一趟被要求区分「已确认事实」和「未经证实的说法」、列出矛盾之处、
+并检验你的立意是否站得住；第二趟被要求保留这些不确定性，不许把传闻升级成事实。
+
+grounding 返回的来源链接是 Google 的临时跳转地址（约 30 天后失效），
+所以在写进文章的「参考资料」之前会跟一次重定向，把真实地址解出来——否则发布几周后引用全是烂链。
+
+### 换成第三方搜索 API
 
 ```bash
 RESEARCH_PROVIDER=brave    # 或 tavily
 BRAVE_API_KEY=...
+```
+
+### 视频检索
+
+```bash
 VIDEO_PROVIDER=youtube
 YOUTUBE_API_KEY=...
+```
+
+### 完全关掉检索
+
+```bash
+RESEARCH_PROVIDER=none     # 只使用你提供的链接与素材
 ```
 
 换成别的搜索服务，只需要在 `src/lib/research/search.ts` 里实现 `ResearchProvider`
@@ -117,9 +147,11 @@ src/
    ↓
 抓取用户给的链接（HTML 正文抽取）＋ 解析 YouTube（oEmbed）
    ↓
-可选：全网检索 + 视频检索
+第一趟模型调用：带 Google Search 工具做资料收集 → 事实简报 + 真实来源链接
    ↓
-组装素材清单 + 分类写作要求 + 立意 → Gemini（responseSchema 强制结构化 JSON）
+可选：视频检索
+   ↓
+第二趟模型调用：素材清单 + 分类写作要求 + 立意 + 简报 → responseSchema 结构化 JSON
    ↓
 结构化草稿 → Markdown（图片用标准语法，视频用 :::video 指令）
    ↓
@@ -138,6 +170,7 @@ src/
 
 - 生成时长受 Vercel 计划限制（见上）。
 - 正文抽取是轻量实现（正则剥标签），对重 JS 渲染的站点无效——抓不到会在备注里说明并跳过，不会中断生成。
+- 联网检索让每篇文章多一次模型调用；检索失败会自动降级为「只用已有资料」并在备注里说明，不会中断生成。
 - 视频只做嵌入，不做转码；上传的视频按原文件播放。
 - 还没有评论、订阅、RSS、全文搜索。
 

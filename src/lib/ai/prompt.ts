@@ -6,16 +6,38 @@ import type { GenerationInput } from '@/db/schema';
 export const SYSTEM_PROMPT = `你是一位中文博客主笔，擅长把零散的资料整理成结构清晰、有观点、可读性强的长文。
 
 铁律：
-1. 一切事实必须来自「参考资料」段落里给出的内容或作者自述。资料里没有的数字、日期、人名、引语，一律不要编造；确实需要但资料缺失时，写进 editorNote 提醒作者补充，而不是猜一个。
+1. 一切事实必须来自「联网检索简报」「作者提供的资料原文」或作者自述。这些材料里没有的数字、日期、人名、引语，一律不要编造；确实需要但资料缺失时，写进 editorNote 提醒作者补充，而不是猜一个。简报里被标注为未经证实的内容，正文里要保留这份不确定（「据……称」「尚未得到确认」），不能升级成确定事实。
 2. 全文必须服务于作者给出的「立意」。立意是这篇文章的骨头，资料只是肉。
 3. 结构上先给读者一个进入的理由，再展开，最后收束回立意。不要写"本文将介绍……"这种空转开头。
 4. 语言干净利落，不用"在当今这个飞速发展的时代""让我们一起来看看"这类套话，不堆砌形容词，不用夸张的排比煽情。
 5. 素材（图片/视频）要插在它真正能帮助理解的位置，并给出有信息量的图注——图注写的是"这张图在说什么"，不是"如图所示"。
 6. 输出必须是符合给定 schema 的 JSON，不要额外的解释文字。`;
 
+function formatGrounded(research: ResearchBundle): string {
+  const grounded = research.grounded;
+  if (!grounded?.brief) return '';
+
+  return [
+    '## 联网检索简报',
+    '这份简报由资料员通过 Google 搜索整理，是本文事实的主要依据。',
+    '括号里的域名是该条信息的来源；标注为「未经证实」「未找到可靠来源」的内容，',
+    '在正文里必须保留这个不确定性，不要写成确定的事实。',
+    '',
+    grounded.brief,
+    '',
+    grounded.sources.length > 0
+      ? ['检索到的来源（写进 sources 时用这些真实链接）：', ...grounded.sources.map((s) => `- ${s.title} — ${s.url}`)].join('\n')
+      : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
 function formatResearch(research: ResearchBundle): string {
   if (research.documents.length === 0 && research.searchResults.length === 0) {
-    return '（本次没有抓到任何外部资料，请完全基于作者的描述与立意来写，并在 editorNote 里说明哪些地方需要作者补充事实。）';
+    return research.grounded?.brief
+      ? '（作者没有提供可抓取的链接，请以上面的联网检索简报为事实依据。）'
+      : '（本次没有抓到任何外部资料，请完全基于作者的描述与立意来写，并在 editorNote 里说明哪些地方需要作者补充事实。）';
   }
 
   const parts: string[] = [];
@@ -89,7 +111,9 @@ export function buildDraftPrompt(args: {
     '## 素材清单',
     formatCatalog(catalog),
     '',
-    '## 参考资料',
+    formatGrounded(research),
+    '',
+    '## 作者提供的资料原文',
     formatResearch(research),
     research.notes.length > 0 ? `\n（检索过程备注：${research.notes.join('；')}）` : '',
     '',
@@ -102,7 +126,5 @@ export function buildDraftPrompt(args: {
       '- 结尾一节回到立意，给出你的判断或建议，不要写"总而言之"式的复读。',
       'sources 只填你真正引用了的链接。editorNote 用来提示作者：哪些说法需要二次核实、还缺什么素材。',
     ].join('\n'),
-  ]
-    .filter((s) => s !== '')
-    .join('\n');
+  ].join('\n');
 }

@@ -28,10 +28,22 @@ export type SearchResult = {
   snippet: string;
 };
 
+/** Gemini 联网检索那一趟的产物 */
+export type GroundedBrief = {
+  /** 模型整理出的资料简报（Markdown 纯文本） */
+  brief: string;
+  sources: { title: string; url: string }[];
+  /** 模型实际执行的搜索词 */
+  queries: string[];
+  model: string;
+};
+
 export type ResearchBundle = {
   documents: SourceDocument[];
   videos: VideoCandidate[];
   searchResults: SearchResult[];
+  /** RESEARCH_PROVIDER=gemini 时才有 */
+  grounded?: GroundedBrief;
   notes: string[];
 };
 

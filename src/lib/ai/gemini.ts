@@ -13,16 +13,28 @@ export type GenerateOptions = {
   /** 随 prompt 一起送进模型的图片（base64），让模型能真正"看到"配图 */
   inlineParts?: InlinePart[];
   responseSchema?: unknown;
+  /**
+   * 模型侧工具，目前只用到 [{ google_search: {} }]。
+   * 注意：Gemini 不允许 google_search 与 responseSchema 同时使用，
+   * 所以联网检索和结构化写作必须拆成两趟调用。
+   */
+  tools?: unknown[];
   temperature?: number;
   maxOutputTokens?: number;
   apiKey?: string;
   model?: string;
 };
 
+type GroundingChunk = { web?: { uri?: string; title?: string } };
+
 type GeminiResponse = {
   candidates?: {
     content?: { parts?: { text?: string }[] };
     finishReason?: string;
+    groundingMetadata?: {
+      groundingChunks?: GroundingChunk[];
+      webSearchQueries?: string[];
+    };
   }[];
   promptFeedback?: { blockReason?: string };
   error?: { message?: string; status?: string };
@@ -40,8 +52,8 @@ function resolveKey(explicit?: string) {
   return key;
 }
 
-/** 调用 Gemini generateContent，带一次指数退避重试。 */
-export async function generateContent(options: GenerateOptions): Promise<string> {
+/** 调用 generateContent，429/5xx 退避重试两次。 */
+async function callGemini(options: GenerateOptions): Promise<GeminiResponse> {
   const model = options.model || geminiModel();
   const key = resolveKey(options.apiKey);
 
@@ -53,6 +65,7 @@ export async function generateContent(options: GenerateOptions): Promise<string>
   const body = {
     system_instruction: { parts: [{ text: options.system }] },
     contents: [{ role: 'user', parts }],
+    ...(options.tools ? { tools: options.tools } : {}),
     generationConfig: {
       temperature: options.temperature ?? 0.75,
       maxOutputTokens: options.maxOutputTokens ?? 8192,
@@ -102,10 +115,80 @@ export async function generateContent(options: GenerateOptions): Promise<string>
       );
       continue;
     }
-    return text;
+    return data;
   }
 
   throw lastError ?? new GeminiError('Gemini 调用失败');
+}
+
+function responseText(data: GeminiResponse) {
+  return data.candidates?.[0]?.content?.parts?.map((p) => p.text ?? '').join('') ?? '';
+}
+
+export async function generateContent(options: GenerateOptions): Promise<string> {
+  return responseText(await callGemini(options));
+}
+
+export type GroundedResult = {
+  text: string;
+  /** grounding 返回的来源，url 已尽力解析成真实地址 */
+  sources: { title: string; url: string }[];
+  /** 模型实际搜了什么，写进 trace 方便你判断检索质量 */
+  queries: string[];
+};
+
+/**
+ * grounding 给的是 Google 的跳转地址（vertexaisearch.cloud.google.com/grounding-api-redirect/…），
+ * 官方文档说明它会在约 30 天后失效。文章里的「参考资料」要长期可用，
+ * 所以跟一次重定向把真实地址取出来。
+ *
+ * 这里不按 host 白名单判断——跳转服务的域名不由我们决定，写死会在它变更时静默失效。
+ * 统一尝试解析，拿不到 Location 就用原地址。
+ */
+async function resolveSourceUrl(url: string): Promise<string> {
+  try {
+    const res = await fetch(url, {
+      method: 'GET',
+      redirect: 'manual',
+      signal: AbortSignal.timeout(8000),
+    });
+    const location = res.headers.get('location');
+    if (location) return new URL(location, url).href;
+    // 有些情况下不返回 3xx，而是直接跟完重定向
+    return res.url && res.url !== url ? res.url : url;
+  } catch {
+    return url;
+  }
+}
+
+/** 带 Google Search 工具的一趟调用，用来收集资料。 */
+export async function generateGrounded(
+  options: Omit<GenerateOptions, 'responseSchema' | 'tools'>,
+): Promise<GroundedResult> {
+  const data = await callGemini({ ...options, tools: [{ google_search: {} }] });
+  const meta = data.candidates?.[0]?.groundingMetadata;
+
+  const chunks = (meta?.groundingChunks ?? [])
+    .map((c) => c.web)
+    .filter((w): w is { uri?: string; title?: string } => Boolean(w?.uri))
+    .slice(0, 10);
+
+  const sources = await Promise.all(
+    chunks.map(async (w) => ({
+      title: w.title || '未命名来源',
+      url: await resolveSourceUrl(w.uri!),
+    })),
+  );
+
+  // 同一个域名可能被引用多次，去重后再交给写作那一趟
+  const seen = new Set<string>();
+  const deduped = sources.filter((s) => (seen.has(s.url) ? false : (seen.add(s.url), true)));
+
+  return {
+    text: responseText(data),
+    sources: deduped,
+    queries: meta?.webSearchQueries ?? [],
+  };
 }
 
 /** JSON 模式下偶尔会带 ```json 包裹，这里统一剥掉再解析。 */
