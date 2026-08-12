@@ -63,6 +63,19 @@ npm run dev
 | `NEXT_PUBLIC_ROOT_DOMAIN` | 空 | 填了才启用子域名多租户 |
 | `DB_DRIVER` | 自动判断 | `neon`（HTTP）或 `pg`（TCP） |
 
+## 本地检查
+
+```bash
+npm run lint        # ESLint（--max-warnings 0，警告也算失败）
+npm run typecheck   # tsc --noEmit
+npm run build       # 构建期不连数据库，不需要 DATABASE_URL
+npm run db:generate # 改过 schema 后重新生成迁移，并提交 drizzle/ 下的新文件
+```
+
+这四步就是 CI 跑的内容（`.github/workflows/ci.yml`），PR 上会自动执行。
+最后一步在 CI 里是「一致性检查」——如果你改了 `src/db/schema.ts` 却没生成对应迁移，CI 会失败，
+避免本地 `db:push` 能跑通、部署时却缺迁移脚本。
+
 ## 部署到 Vercel
 
 1. 在 Vercel 导入这个仓库，Framework 选 Next.js（根目录即可）。
@@ -173,6 +186,7 @@ src/
 - 联网检索让每篇文章多一次模型调用；检索失败会自动降级为「只用已有资料」并在备注里说明，不会中断生成。
 - 视频只做嵌入，不做转码；上传的视频按原文件播放。
 - 还没有评论、订阅、RSS、全文搜索。
+- CI 只做静态检查（lint / 类型 / 构建 / 迁移一致性），还没有端到端测试。
 
 ## 历史代码
 

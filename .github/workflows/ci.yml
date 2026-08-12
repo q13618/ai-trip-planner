@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+# 同一分支上的新 push 取消旧的运行，不用为过时的 commit 等 CI
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: 安装依赖
+        run: npm ci
+
+      - name: ESLint
+        run: npm run lint
+
+      - name: 类型检查
+        run: npm run typecheck
+
+      # 所有页面都是 force-dynamic，构建期不连数据库，因此不需要 DATABASE_URL
+      - name: 构建
+        run: npm run build
+
+      # schema 改了但忘了重新生成迁移，是最容易漏的一类问题：
+      # 本地 db:push 能跑通，部署时却没有对应的迁移脚本。
+      - name: 迁移脚本是否与 schema 一致
+        run: |
+          npm run db:generate
+          if [ -n "$(git status --porcelain drizzle)" ]; then
+            echo "::error::src/db/schema.ts 改过但迁移没重新生成。请在本地执行 npm run db:generate 并提交 drizzle/ 下的新文件。"
+            git status --porcelain drizzle
+            exit 1
+          fi
+          echo "迁移脚本是最新的"

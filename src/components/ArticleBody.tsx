@@ -77,7 +77,6 @@ export function ArticleBody({ markdown }: { markdown: string }) {
                   {children}
                 </a>
               ),
-              // eslint-disable-next-line @next/next/no-img-element, jsx-a11y/alt-text
               img: ({ src, alt }) => (
                 <figure style={{ margin: '1.75rem 0 0.5rem' }}>
                   {/* 素材来自任意外站，交给浏览器原生 img 处理最稳妥 */}
