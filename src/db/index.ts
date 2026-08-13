@@ -5,8 +5,29 @@ import { Pool } from 'pg';
 import * as schema from './schema';
 
 export type Db = NeonHttpDatabase<typeof schema>;
+export type DbDriver = 'neon' | 'pg';
 
 let cached: Db | null = null;
+
+const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '0.0.0.0']);
+
+/**
+ * 选驱动：本地 Postgres 用 TCP，其余一律按 Neon 的 HTTP 驱动走。
+ *
+ * 不按主机名里有没有 "neon.tech" 判断——Vercel 的 Neon 集成注入的连接串主机名
+ * 不保证是那个形式（也可能是 *.postgres.vercel-storage.com），一旦不匹配就会
+ * 静默退回 TCP 驱动，在 serverless 上表现为难以定位的连接错误。
+ * 需要接非 Neon 的托管 Postgres 时用 DB_DRIVER=pg 显式覆盖。
+ */
+export function resolveDriver(url: string): DbDriver {
+  const explicit = process.env.DB_DRIVER;
+  if (explicit === 'neon' || explicit === 'pg') return explicit;
+  try {
+    return LOCAL_HOSTS.has(new URL(url).hostname) ? 'pg' : 'neon';
+  } catch {
+    return 'neon';
+  }
+}
 
 /**
  * Neon 走 HTTP 驱动（每个查询一次往返，适合 serverless）；
@@ -23,10 +44,8 @@ export function getDb(): Db {
     );
   }
 
-  const driver = process.env.DB_DRIVER ?? (/neon\.tech|neon\.build/.test(url) ? 'neon' : 'pg');
-
   cached =
-    driver === 'neon'
+    resolveDriver(url) === 'neon'
       ? drizzleNeon(neon(url), { schema })
       : (drizzlePg(new Pool({ connectionString: url }), { schema }) as unknown as Db);
 
